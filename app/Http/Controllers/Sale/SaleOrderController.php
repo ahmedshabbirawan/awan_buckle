@@ -242,9 +242,12 @@ class SaleOrderController extends Controller{
                     $saleOrder = SaleOrderItem::findOrFail($item);
 
                     // Check already returned quantity for this order and product
+                    /*
                     $alreadyReturned = (int)SaleReturnItem::whereHas('saleReturn', function($q) use ($orderID) {
                         $q->where('order_id', $orderID);
                     })->where('product_id', $saleOrder->product_id)->sum('qty');
+                    */
+                    $alreadyReturned = 0;
 
                     $maxReturnable = $saleOrder->qty - $alreadyReturned;
                     if ($returnQty > $maxReturnable && $maxReturnable > 0) {
