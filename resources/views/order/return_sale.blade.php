@@ -64,15 +64,21 @@ Order Detail
 		<div class="widget-header widget-header-blue widget-header-flat" style="padding:0px;">
 		<table class="table table-striped table-bordered table-hover no-margin-bottom no-border-top" style="text-align:center">
 		<tr>
-		<td> Sub Total </td>
-		<td> Discount </td>
-		<td> Total </td>
-	</tr>
-	<tr>
-		<td>{{ $order->total_price }}</td>
-		<td>{{ $order->total_discount }}</td>
-		<td>{{ $order->total_offer_price }}</td>
-	</tr>
+			<td><strong>Sub Total</strong></td>
+			<td><strong>Discount</strong></td>
+			<td><strong>Commission</strong></td>
+			<td><strong>Total Billed</strong></td>
+			<td><strong>Paid Amount</strong></td>
+			<td><strong>Due Balance</strong></td>
+		</tr>
+		<tr>
+			<td>Rs. {{ number_format($order->total_offer_price ?: $order->total_price, 2) }}</td>
+			<td>Rs. {{ number_format($order->total_discount ?? 0, 2) }}</td>
+			<td>Rs. {{ number_format($order->total_commission ?? 0, 2) }}</td>
+			<td><strong>Rs. {{ number_format($order->total_amount ?: $order->total_price, 2) }}</strong></td>
+			<td style="color: #2e8965; font-weight: bold;">Rs. {{ number_format($order->paid_amount ?? 0, 2) }}</td>
+			<td style="color: #c9302c; font-weight: bold;">Rs. {{ number_format($order->due_amount ?? 0, 2) }}</td>
+		</tr>
 	</table>
 									</div>
 									<div class="widget-body">
@@ -83,50 +89,100 @@ Order Detail
 											<div id="fuelux-wizard-container" class="no-steps-container">
 												<div>
 												</div>
-												<hr>
+												<hr style="margin: 10px 0;">
 												<div class="step-content pos-rel">
 													<div class="step-pane active" data-step="1">
 													<!------------------------		PRODUCT-ITEM	------------------------------>
 													<table class="table table-striped table-hover no-margin-bottom table-bordered">
                     <thead>
-                    <tr class="heading-item">
-                        <td width="50%">Item</td>
-                        <td>Price</td>
-                        <td>Qty</td>
-						<td>Return Qty</td>
-                        <td>Return Amount</td>
+                    <tr class="heading-item" style="background-color: #f7f9fa;">
+                        <th width="28%">Product / Item</th>
+                        <th width="14%" class="text-right">Actual Buy Price</th>
+                        <th width="8%" class="text-center">Purchased</th>
+                        <th width="10%" class="text-center">Already Returned</th>
+                        <th width="8%" class="text-center">Available</th>
+                        <th width="14%" class="text-right">Return Unit Price</th>
+                        <th width="8%" class="text-center">Return Qty</th>
+                        <th width="10%" class="text-right">Return Amount</th>
                     </tr>
 					</thead>
 <tbody>
-                    <?php foreach($orderItem as $item): ?>
+                    @foreach($orderItem as $item)
+                    @php
+                        $buyPrice = $item->actual_buy_price ?? ((float)($item->price > 0 ? $item->price : max(0, (float)$item->offer_price - (float)$item->discount)));
+                        $alreadyReturned = $item->already_returned ?? 0;
+                        $maxReturnable = $item->max_returnable ?? max(0, $item->qty - $alreadyReturned);
+                    @endphp
                     <tr class="item">
                         <td>
 							<input type="hidden" name="order_item_id[]" value="{{ $item->id }}" class="item_ids item_input" >
 							<input type="hidden" name="product_id[]" value="{{ $item->product_id }}" class="product_ids item_input" >
-							<input type="hidden" name="order_item_price[]" value="{{ $item->price }}" class="order_item_price item_input" >
-							<input type="hidden" name="qty[]" value="{{ $item->qty }}" class="item_qty item_input" >
+							<input type="hidden" name="actual_buy_price[]" value="{{ $buyPrice }}" class="actual_buy_price item_input" >
+							<input type="hidden" name="item_qty[]" value="{{ $item->qty }}" class="item_qty item_input" >
+							<input type="hidden" name="max_returnable_qty[]" value="{{ $maxReturnable }}" class="max_returnable_qty item_input" >
 							
-							{{ optional($item->product)->name }}
+							<strong>{{ optional($item->product)->name ?: "Item #{$item->product_id}" }}</strong>
+							@if(optional($item->product)->code)
+								<div style="font-size: 11px; color: #888;">Code: {{ $item->product->code }}</div>
+							@endif
 						</td>
-                        <td>{{ $item->price }}</td>
-                        <td>{{ $item->qty }}</td>
-						<td><input name="return_qty[]" type="text" value="0" onblur="calculateReturnItem();" class="retun_qty item_input" ></td>
-                        <td id="order_item_id_total_{{ $item->id }}" >0</td>
+                        <td class="text-right" style="vertical-align: middle;">
+							<span style="font-weight: bold; font-size: 13px; color: #2e8965;">Rs. {{ number_format($buyPrice, 2) }}</span>
+							@if($item->discount > 0)
+								<div style="font-size: 10px; color: #888;">(Offer: {{ number_format($item->offer_price, 2) }} - Disc: {{ number_format($item->discount, 2) }})</div>
+							@endif
+						</td>
+                        <td class="text-center" style="vertical-align: middle; font-weight: bold;">{{ $item->qty }}</td>
+                        <td class="text-center" style="vertical-align: middle;">
+							@if($alreadyReturned > 0)
+								<span class="badge badge-warning">{{ $alreadyReturned }}</span>
+							@else
+								<span class="text-muted">0</span>
+							@endif
+						</td>
+                        <td class="text-center" style="vertical-align: middle;">
+							<span class="badge {{ $maxReturnable > 0 ? 'badge-info' : 'badge-danger' }}">{{ $maxReturnable }}</span>
+						</td>
+						<td class="text-right" style="vertical-align: middle;">
+							<div class="input-group" style="margin: 0 auto; max-width: 140px;">
+								<span class="input-group-addon" style="padding: 3px 6px; font-size: 11px;">Rs.</span>
+								<input type="number" step="0.01" min="0" name="return_price[]" value="{{ $buyPrice }}" oninput="calculateReturnItem();" onblur="calculateReturnItem();" class="return_price item_input form-control input-sm text-right" style="font-weight: bold; padding: 4px;" {{ $maxReturnable <= 0 ? 'readonly' : '' }}>
+							</div>
+						</td>
+						<td class="text-center" style="vertical-align: middle;">
+							<input type="number" min="0" max="{{ $maxReturnable }}" name="return_qty[]" value="0" oninput="calculateReturnItem();" onblur="calculateReturnItem();" class="retun_qty item_input form-control input-sm text-center" style="width: 70px; margin: 0 auto; font-weight: bold;" {{ $maxReturnable <= 0 ? 'readonly' : '' }}>
+						</td>
+                        <td class="text-right" style="vertical-align: middle;">
+							<span style="font-weight: bold; font-size: 13px; color: #c9302c;">Rs. <span id="order_item_id_total_{{ $item->id }}" class="item_line_total">0.00</span></span>
+						</td>
                     </tr>
-                    <?php endforeach; ?>
+                    @endforeach
 
-					<tr class="total">
-                        <td >Total Amount:</td>
-                        <td></td>
-						<td></td>
-                        <td></td>
-                        <td id="total_return_amount" >0</td>
+					<tr class="total" style="background-color: #f7f9fa; font-weight: bold;">
+                        <td colspan="5" class="text-right" style="vertical-align: middle;">
+							<strong>Total Return Summary:</strong>
+						</td>
+                        <td class="text-right" style="vertical-align: middle;">
+							<span>Total Items:</span>
+						</td>
+						<td class="text-center" style="vertical-align: middle;">
+							<span id="total_return_qty" class="badge badge-primary" style="font-size: 13px;">0</span>
+						</td>
+                        <td class="text-right" style="vertical-align: middle;">
+							<span style="font-size: 15px; color: #c9302c;">Rs. <span id="total_return_amount">0.00</span></span>
+						</td>
                     </tr>
 					</tbody>
                     </table>							
 </div>
 </div>
 </div>
+											<div class="row" style="margin-top: 15px;">
+												<div class="col-xs-12">
+													<label for="description" style="font-weight: bold;"><i class="fa fa-commenting-o"></i> Return Reason / Remarks:</label>
+													<textarea name="description" id="description" class="form-control" rows="2" placeholder="Enter reason for customer return (optional)"></textarea>
+												</div>
+											</div>
 											<hr>
 											<div class="wizard-actions">
 												<button class="btn btn-success btn-next" onclick="placeOrderConfirm();" type="button" data-last="Finish">
@@ -148,104 +204,132 @@ Order Detail
 	<script>
 
 		function calculateReturnItem(){
-			console.log('kikiki');
-			var productsID 		= $('.product_ids');
-			var productsPrice 	= $('.order_item_price');
-			var itemQtys 		= $('.item_qty');
+			var returnPrices 	= $('.return_price');
+			var maxQtys 		= $('.max_returnable_qty');
 			var returnQtys 		= $('.retun_qty');
 			var isValid 		= true;
-			var totalReturn		= 0;
+			var totalReturnAmt	= 0;
+			var totalReturnQty	= 0;
 
-			$('.item_ids').each(function(index,ele){
-
+			$('.item_ids').each(function(index, ele){
 				var itemID = $(ele).val();
-				var productID = productsID.eq(index).val();
-				var qty = itemQtys.eq(index).val();
-				var retunQty = parseInt(returnQtys.eq(index).val());
-				var productPrice = parseFloat(productsPrice.eq(index).val());
+				var maxQty = parseInt(maxQtys.eq(index).val()) || 0;
+				var retunQty = parseInt(returnQtys.eq(index).val()) || 0;
+				var returnPrice = parseFloat(returnPrices.eq(index).val()) || 0;
+
 				if(retunQty < 0){
 					isValid = false;
-					alert('Return Qty is not allow less then Zero');
+					alert('Return quantity cannot be less than 0');
 					return false;
 				}
-				if(retunQty > qty){
+				if(retunQty > maxQty){
 					isValid = false;
-					alert('Return Qty is not allow more then Buy Qty');
+					alert('Return quantity (' + retunQty + ') cannot exceed available returnable quantity (' + maxQty + ')');
 					return false;
 				}
-				totalReturn = totalReturn + (productPrice*retunQty);
-				console.log(index,itemID, productID, retunQty, productPrice );
-				$('#order_item_id_total_'+itemID).html(productPrice*retunQty);
+				if(returnPrice < 0){
+					isValid = false;
+					alert('Return unit price cannot be negative');
+					return false;
+				}
+
+				var lineTotal = retunQty * returnPrice;
+				totalReturnAmt += lineTotal;
+				totalReturnQty += retunQty;
+
+				$('#order_item_id_total_'+itemID).html(lineTotal.toFixed(2));
 			});
-			$('#total_return_amount').html(totalReturn);
+
+			$('#total_return_qty').html(totalReturnQty);
+			$('#total_return_amount').html(totalReturnAmt.toFixed(2));
 			return isValid;
 		}
 
 
 		function submitForm() {
-
 			if(!calculateReturnItem()){
-				alert('Invalid Data');
 				return false;
 			}
 
-$(".btn-success").LoadingOverlay("show");
-// const formElement = document.querySelector("#product_form");
-let myform = document.getElementById("return_form");
-let url = $('#return_form').attr('action');
-let fdata = new FormData(myform);
-	$.ajax({
-		data: fdata,
-		cache: false,
-		processData: false,
-		contentType: false,
-		type: 'POST',
-		dataType: "JSON",
-		headers: {
-			'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content')
-		},
-		url: url,
-		success: function(res, textStatus, jqXHR) {
-			$(".btn-success").LoadingOverlay("hide");
-			
-			console.log('=======>>>>> ',res);
-			if (jqXHR.status == 200) {
-				window.location = res.url;
+			var totalQty = parseInt($('#total_return_qty').text()) || 0;
+			if(totalQty <= 0){
+				$.confirm({
+					title: 'Notice',
+					content: 'Please enter at least 1 return quantity to proceed with the sale return.'
+				});
+				return false;
 			}
-		},
-		error: function(jqXHR, textStatus, errorThrown) {
-			$(".btn-success").LoadingOverlay("hide");
-			// console.log(textStatus,jqXHR, errorThrown);
-			if (jqXHR.status != 200) {
-				if (typeof jqXHR.responseJSON !== 'undefined') {
-					$.confirm({
-						title: 'Error',
-						content: jqXHR.responseJSON.message
-					});
+
+			$(".btn-success").LoadingOverlay("show");
+			let myform = document.getElementById("return_form");
+			let url = $('#return_form').attr('action');
+			let fdata = new FormData(myform);
+			$.ajax({
+				data: fdata,
+				cache: false,
+				processData: false,
+				contentType: false,
+				type: 'POST',
+				dataType: "JSON",
+				headers: {
+					'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content')
+				},
+				url: url,
+				success: function(res, textStatus, jqXHR) {
+					$(".btn-success").LoadingOverlay("hide");
+					if (jqXHR.status == 200) {
+						window.location = res.url;
+					}
+				},
+				error: function(jqXHR, textStatus, errorThrown) {
+					$(".btn-success").LoadingOverlay("hide");
+					if (typeof jqXHR.responseJSON !== 'undefined') {
+						$.confirm({
+							title: 'Error',
+							content: jqXHR.responseJSON.message
+						});
+					} else {
+						$.confirm({
+							title: 'Error',
+							content: 'An error occurred while processing the sale return.'
+						});
+					}
 				}
-			}
+			}).done(function(){
+				$(".btn-info").LoadingOverlay("hide");
+			});
 		}
-	}).done(function(){
-		$(".btn-info").LoadingOverlay("hide");
-	});
-}
 
 
-function placeOrderConfirm(){
-        $.confirm({
-                    title: 'Confirm',
-                    content: 'Do you really want to Submit Return',
-                    buttons: {
-                        yes: {
-                            text: 'OK',
-                            action: function() {
-                                submitForm();
-                            }
-                        },
-                        no: { text: 'Cancel', action: function() {} }
-                    }
-                });
-    }
+		function placeOrderConfirm(){
+			if(!calculateReturnItem()){
+				return false;
+			}
+			var totalQty = parseInt($('#total_return_qty').text()) || 0;
+			if(totalQty <= 0){
+				$.confirm({
+					title: 'Notice',
+					content: 'Please enter at least 1 return quantity to proceed.'
+				});
+				return false;
+			}
+			var totalAmt = $('#total_return_amount').text();
+
+			$.confirm({
+				title: 'Confirm Sale Return',
+				content: 'Are you sure you want to process this return?<br><b>Total Items: ' + totalQty + '</b><br><b>Total Return Credit: Rs. ' + totalAmt + '</b>',
+				buttons: {
+					yes: {
+						text: 'Confirm & Submit',
+						btnClass: 'btn-success',
+						action: function() {
+							submitForm();
+						}
+					},
+					no: { text: 'Cancel', action: function() {} }
+				}
+			});
+		}
 
 
 		

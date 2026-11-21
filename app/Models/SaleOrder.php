@@ -77,4 +77,8 @@ class SaleOrder extends Model
             ->where('reference_type', LedgerTransaction::REF_SALE);
     }
 
+    public function saleReturns(){
+        return $this->hasMany(SaleReturn::class, 'order_id');
+    }
+
 }

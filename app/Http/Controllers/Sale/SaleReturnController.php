@@ -18,29 +18,34 @@ class SaleReturnController extends Controller{
 
         function index(Request $request){
             if($request->ajax()){
-                $items      = SaleReturn::where(function($query) use ($request) {});
-                
-                $items = $items->get();
+                $items = SaleReturn::with(['customer', 'order', 'items'])->orderBy('id', 'desc')->get();
                 return Datatables::of($items)
                 ->addColumn('title', function ($row) {
-                    return '<a href="'.route('sale.order.detail',$row->id).'" target="_blank" >'.$row->sale_key.'</a>';
+                    $orderId = $row->order_id;
+                    $key = optional($row->order)->sale_key ?: ($orderId ? "Order #{$orderId}" : "SR-{$row->id}");
+                    return '<a href="'.($orderId ? route('sale.order.detail', $orderId) : 'javascript:void(0);').'" target="_blank">'.$key.'</a>';
                 })->addColumn('order_time', function ($row) {
-                    return $row->created_at->format('h:i / d-m-Y');
+                    return $row->created_at ? $row->created_at->format('h:i a / d-m-Y') : '-';
                 })->addColumn('description', function ($row) {
-                    return $row->description;
+                    return $row->description ?: '-';
                 })->addColumn('customer_name', function ($row) {
                     if($row->customer_id == 0){
                         return 'Walking Customer';
                     }else{
-                        return Customer::find($row->customer_id)->name;
+                        return optional($row->customer)->name ?: "Customer #{$row->customer_id}";
                     }
+                })->addColumn('item_count', function ($row) {
+                    return $row->item_count ?: ($row->items ? $row->items->sum('qty') : 0);
+                })->addColumn('total_amount', function ($row) {
+                    $amt = $row->total_amount ?: ($row->total_price ?: 0);
+                    return '<span style="font-weight: bold; color: #c9302c;">Rs. ' . number_format($amt, 2) . '</span>';
                 })
                 ->addColumn('action', function ($row) {
                     $action = '<div class="hidden-sm hidden-xs btn-group">';
-                    $action .= '<a href="'.route('sale.sale_return.detail',$row->id).'" class="btn btn-xs btn-success" data-toggle="tooltip" title="Detail" ><i class="ace-icon fa fa-eye bigger-120"></i></a>';
+                    $action .= '<a href="'.route('sale.sale_return.detail',$row->id).'" class="btn btn-xs btn-success" data-toggle="tooltip" title="Detail"><i class="ace-icon fa fa-eye bigger-120"></i></a>';
                     $action .= '</div>';
                     return $action;
-                })->rawColumns(['title','product_attribute','status_label','action'])
+                })->rawColumns(['title', 'total_amount', 'action'])
                 ->make(true);
             }else{
                 return view('order.sale_return_lists');

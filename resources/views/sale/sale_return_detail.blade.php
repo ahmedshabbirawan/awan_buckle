@@ -67,47 +67,49 @@ Order Detail
                 <table class="table table-striped table-bordered table-hover">
                     
                     <tr class="heading item">
-                        <td width="50%">Item</td>
-                        <td>Price</td>
-                        <td>Discount</td>
-                        <td>Qty</td>
-                        <td width="20%" >Total</td>
+                        <td width="35%"><strong>Item / Product</strong></td>
+                        <td width="15%" style="text-align: right;"><strong>Original Buy Price</strong></td>
+                        <td width="15%" style="text-align: right;"><strong>Return Unit Price</strong></td>
+                        <td width="15%" style="text-align: center;"><strong>Return Qty</strong></td>
+                        <td width="20%" style="text-align: right;"><strong>Total Amount</strong></td>
                     </tr>
     
                     <?php foreach($orderItem as $item): ?>
     
                     <tr class="item">
-                        <td>{{ optional($item->product)->name }}</td>
-                        <td>{{ $item->price }}</td>
-                        <td>{{ $item->discount }}</td>
-                        <td>{{ $item->qty }}</td>
-                        <td>{{ ($item->offer_price - $item->discount) * $item->qty }}</td>
+                        <td>
+                            <strong>{{ optional($item->product)->name ?: "Product #{$item->product_id}" }}</strong>
+                            @if(optional($item->product)->code)
+                                <div style="font-size: 11px; color: #888;">Code: {{ $item->product->code }}</div>
+                            @endif
+                        </td>
+                        <td style="text-align: right; color: #555;">
+                            Rs. {{ number_format($item->offer_price > 0 ? $item->offer_price : $item->price, 2) }}
+                        </td>
+                        <td style="text-align: right; font-weight: bold; color: #2e8965;">
+                            Rs. {{ number_format($item->price, 2) }}
+                        </td>
+                        <td style="text-align: center; font-weight: bold;">{{ $item->qty }}</td>
+                        <td style="text-align: right; font-weight: bold; color: #c9302c;">
+                            Rs. {{ number_format($item->price * $item->qty, 2) }}
+                        </td>
                     </tr>
                     <?php endforeach; ?>
 
 					<tr class="total">
-                        <td colspan="2" >Total Amount:</td>
-                        <td></td>
-						
-                        <td></td>
-                        <td style="text-align: right;"> <b>{{ $order->total_offer_price }} </b> </td>
+                        <td colspan="4" style="text-align: right;"> <b>Total Return Credit Amount :</b> </td>
+                        <td style="text-align: right; color: #c9302c; font-size: 15px;"> <b>Rs. {{ number_format($order->total_price ?: $order->total_amount, 2) }} </b> </td>
                     </tr>
 
+					@if(!empty($order->description))
 					<tr class="total">
-                        <td>Discount:</td>
-                        <td></td>
-                        <td></td>
-                        <td></td>
-                        <td> - {{ $order->total_discount }}</td>
+                        <td colspan="5" style="text-align: left; background-color: #fafafa; font-size: 12px;">
+							<strong>Return Reason / Remarks:</strong> {{ $order->description }}
+						</td>
                     </tr>
+					@endif
 
-					<tr class="total">
-                        <td> Payable :</td>
-                        <td></td>
-                        <td></td>
-                        <td></td>
-                        <td> <b> {{ $order->total_price }} </b> </td>
-                    </tr>
+                    </table>
 
 					
 

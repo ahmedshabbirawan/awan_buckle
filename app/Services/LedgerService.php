@@ -8,6 +8,7 @@ use App\Models\LedgerEntry;
 use App\Models\LedgerTransaction;
 use App\Models\Payment;
 use App\Models\SaleOrder;
+use App\Models\SaleReturn;
 use App\Models\StockDelivery;
 use App\Models\Supplier;
 use Carbon\Carbon;
@@ -318,6 +319,101 @@ class LedgerService
         ];
 
         return $this->recordTransaction($txData, $entries);
+    }
+
+    /**
+     * Record Ledger for Customer Sale Return
+     *
+     * Rules:
+     * - Debit: Sales Revenue Account (Total Return Value) -> reduces sales revenue
+     * - Credit: Customer Accounts Receivable (if registered customer) -> reduces customer debt / balance
+     *   OR Credit: Cash Account (if walking/guest customer) -> cash refund
+     * - Optional Background: Debit Inventory Asset, Credit COGS Expense (restores asset, reduces COGS)
+     */
+    public function recordSaleReturnLedger(SaleReturn $saleReturn, array $params = []): ?LedgerTransaction
+    {
+        $totalAmount = round((float) ($params['total_amount'] ?? $saleReturn->total_amount ?? $saleReturn->total_price ?? 0), 2);
+
+        if ($totalAmount <= 0) {
+            return null;
+        }
+
+        $order = $params['order'] ?? $saleReturn->order ?? ($saleReturn->order_id ? SaleOrder::find($saleReturn->order_id) : null);
+        $customerId = $saleReturn->customer_id ?? ($order ? $order->customer_id : null);
+        $orderKey = $order ? ($order->sale_key ?? "#{$order->id}") : ($saleReturn->order_id ? "#{$saleReturn->order_id}" : '');
+
+        $revenueAccount = $this->getOrCreateAccount(Account::HOLDER_INTERNAL, null, Account::TYPE_REVENUE, 'Sales Revenue', 'SALES_REVENUE');
+
+        $entries = [];
+
+        // 1. Debit Sales Revenue (contra revenue / revenue reduction)
+        $entries[] = [
+            'account_id' => $revenueAccount->id,
+            'debit' => $totalAmount,
+            'credit' => 0.00,
+        ];
+
+        // 2. Credit Customer AR (reduces customer debt / balance) OR Cash (if walking customer)
+        if ($customerId && $customerId > 0) {
+            $customerAccount = $this->getOrCreateAccount(Account::HOLDER_CUSTOMER, $customerId);
+            $entries[] = [
+                'account_id' => $customerAccount->id,
+                'debit' => 0.00,
+                'credit' => $totalAmount,
+            ];
+        } else {
+            $cashAccount = $this->getOrCreateAccount(Account::HOLDER_INTERNAL, null, Account::TYPE_ASSET, 'Cash on Hand / Drawer', 'CASH');
+            $entries[] = [
+                'account_id' => $cashAccount->id,
+                'debit' => 0.00,
+                'credit' => $totalAmount,
+            ];
+        }
+
+        // 3. Background inventory debit / COGS credit if COGS calculated
+        $cogsAmount = round((float) ($params['cogs_amount'] ?? 0), 2);
+        if ($cogsAmount > 0) {
+            $inventoryAccount = $this->getOrCreateAccount(Account::HOLDER_INTERNAL, null, Account::TYPE_ASSET, 'Inventory Asset', 'INVENTORY');
+            $cogsAccount = $this->getOrCreateAccount(Account::HOLDER_INTERNAL, null, Account::TYPE_EXPENSE, 'Cost of Goods Sold', 'COGS');
+
+            $entries[] = [
+                'account_id' => $inventoryAccount->id,
+                'debit' => $cogsAmount,
+                'credit' => 0.00,
+            ];
+            $entries[] = [
+                'account_id' => $cogsAccount->id,
+                'debit' => 0.00,
+                'credit' => $cogsAmount,
+            ];
+        }
+
+        $txData = [
+            'transaction_date' => now()->toDateString(),
+            'reference_type' => LedgerTransaction::REF_SALE_RETURN,
+            'reference_id' => $saleReturn->id,
+            'description' => "Sale Return #{$saleReturn->id}" . ($orderKey ? " for Order {$orderKey}" : "") . (!empty($saleReturn->description) ? " - {$saleReturn->description}" : ""),
+            'metadata' => [
+                'sale_return_id' => $saleReturn->id,
+                'order_id' => $saleReturn->order_id,
+                'customer_id' => $customerId,
+                'return_amount' => $totalAmount,
+                'cogs_amount' => $cogsAmount,
+                'tx_code' => 'SR-' . str_pad($saleReturn->id, 5, '0', STR_PAD_LEFT),
+            ],
+            'shop_id' => $saleReturn->shop_id ?? ($params['shop_id'] ?? null),
+            'created_by' => auth()->check() ? auth()->id() : ($saleReturn->created_by ?? null),
+        ];
+
+        $tx = $this->recordTransaction($txData, $entries);
+
+        // Ensure customer account cached balance is strictly synchronized
+        if ($customerId && $customerId > 0) {
+            $customerAccount = $this->getOrCreateAccount(Account::HOLDER_CUSTOMER, $customerId);
+            $customerAccount->syncBalance();
+        }
+
+        return $tx;
     }
 
     /**
@@ -966,32 +1062,50 @@ class LedgerService
         foreach ($adjustments as $adj) {
             $tx = $adj->transaction;
             $isCredit = ($tx && $tx->reference_type === LedgerTransaction::REF_CUSTOMER_CREDIT);
+            $isReturn = ($tx && ($tx->reference_type === LedgerTransaction::REF_SALE_RETURN || $tx->reference_type === 'SaleReturn'));
 
             $adjDate = $tx ? Carbon::parse($tx->transaction_date)->toDateString() : now()->toDateString();
             $deb = (float) $adj->debit;
             $crd = (float) $adj->credit;
 
-            $invNo = $isCredit ? $tx->transaction_id : ($tx ? ($tx->reference_type . ' #' . ($tx->reference_id ?? $tx->id)) : 'ADJ-' . $adj->id);
-            $refNo = $isCredit ? ($tx->reference_no ? $tx->transaction_id . ' (' . $tx->reference_no . ')' : $tx->transaction_id) : $invNo;
-            $typeLabel = $isCredit ? 'Credit / Receivable' : 'Adjustment';
-            $typeBadge = $isCredit ? 'danger' : 'inverse';
-            $methodLabel = $isCredit ? 'Manual Credit' : 'Adjustment';
+            if ($isReturn) {
+                $invNo = 'SR-' . str_pad($tx->reference_id ?? $tx->id, 5, '0', STR_PAD_LEFT);
+                $refNo = $invNo;
+                $typeLabel = 'Sale Return';
+                $typeBadge = 'warning';
+                $methodLabel = 'Sale Return';
+                $desc = $tx->description ?: "Sale Return #{$tx->reference_id}";
+            } elseif ($isCredit) {
+                $invNo = $tx->transaction_id;
+                $refNo = $tx->reference_no ? $tx->transaction_id . ' (' . $tx->reference_no . ')' : $tx->transaction_id;
+                $typeLabel = 'Credit / Receivable';
+                $typeBadge = 'danger';
+                $methodLabel = 'Manual Credit';
+                $desc = $tx->display_description ?: 'Customer Credit Transaction';
+            } else {
+                $invNo = $tx ? ($tx->reference_type . ' #' . ($tx->reference_id ?? $tx->id)) : 'ADJ-' . $adj->id;
+                $refNo = $invNo;
+                $typeLabel = 'Adjustment';
+                $typeBadge = 'inverse';
+                $methodLabel = 'Adjustment';
+                $desc = $tx ? $tx->display_description : 'Adjustment Transaction';
+            }
 
             $rawItems[] = [
                 'sort_date' => $adjDate,
-                'sort_order' => 3,
+                'sort_order' => $isReturn ? 2 : 3,
                 'id' => $adj->id,
                 'date' => Carbon::parse($adjDate)->format('d-m-Y'),
                 'raw_date' => $adjDate,
                 'invoice_no' => $invNo,
                 'reference_no' => $refNo,
-                'reference_type' => $isCredit ? 'CustomerCredit' : ($tx->reference_type ?? 'Adjustment'),
-                'reference_id' => $tx ? $tx->id : null,
+                'reference_type' => $isReturn ? 'SaleReturn' : ($isCredit ? 'CustomerCredit' : ($tx->reference_type ?? 'Adjustment')),
+                'reference_id' => $tx ? ($isReturn ? $tx->reference_id : $tx->id) : null,
                 'type_badge' => $typeBadge,
                 'type_label' => $typeLabel,
                 'payment_method' => $methodLabel,
-                'raw_payment_method' => 'credit_adjustment',
-                'description' => $tx ? $tx->display_description : 'Customer Credit Transaction',
+                'raw_payment_method' => $isReturn ? 'sale_return' : 'credit_adjustment',
+                'description' => $desc,
                 'total_amount' => 0.00,
                 'paid_amount' => $crd > 0 ? $crd : 0.00,
                 'due_amount' => $deb > 0 ? $deb : 0.00,
@@ -1024,6 +1138,7 @@ class LedgerService
         $periodVoucherCash = 0.00;
         $periodVoucherOnline = 0.00;
         $periodTotalVouchers = 0.00;
+        $periodTotalReturns = 0.00;
 
         foreach ($rawItems as $row) {
             if ($row['reference_type'] === 'Sale') {
@@ -1047,6 +1162,9 @@ class LedgerService
                 }
 
                 $running = round($running - $row['paid_amount'], 2);
+            } elseif ($row['reference_type'] === 'SaleReturn') {
+                $periodTotalReturns += $row['credit'];
+                $running = round($running - $row['credit'], 2);
             } else {
                 $net = round($row['debit'] - $row['credit'], 2);
                 $running = round($running + $net, 2);
@@ -1458,6 +1576,10 @@ class LedgerService
 
         if ($tx->reference_type === LedgerTransaction::REF_SALE && $tx->reference_id) {
             return 'INV-' . str_pad($tx->reference_id, 5, '0', STR_PAD_LEFT);
+        }
+
+        if ($tx->reference_type === LedgerTransaction::REF_SALE_RETURN && $tx->reference_id) {
+            return 'SR-' . str_pad($tx->reference_id, 5, '0', STR_PAD_LEFT);
         }
 
         if ($tx->reference_type === LedgerTransaction::REF_PURCHASE && $tx->reference_id) {

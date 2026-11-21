@@ -23,6 +23,7 @@ use App\Models\Shop;
 use App\Models\StockItem;
 use App\Models\StockAdjustment;
 use App\Models\StockAudit;
+use App\Services\LedgerService;
 use Illuminate\Support\Facades\DB;
 
 use Illuminate\Support\Facades\Validator;
@@ -188,6 +189,22 @@ class SaleOrderController extends Controller{
 
             $order      = SaleOrder::findOrFail($orderID);
             $orderItem  = SaleOrderItem::with('product')->where('order_id',$order->id)->get();
+
+            foreach ($orderItem as $item) {
+                $alreadyReturned = (int) SaleReturnItem::whereHas('saleReturn', function($q) use ($orderID) {
+                    $q->where('order_id', $orderID);
+                })->where(function($q) use ($item) {
+                    $q->where('sale_order_item_id', $item->id)
+                      ->orWhere(function($sub) use ($item) {
+                          $sub->whereNull('sale_order_item_id')->where('product_id', $item->product_id);
+                      });
+                })->sum('qty');
+
+                $item->already_returned = $alreadyReturned;
+                $item->max_returnable = max(0, $item->qty - $alreadyReturned);
+                $item->actual_buy_price = (float)($item->price > 0 ? $item->price : max(0, (float)$item->offer_price - (float)$item->discount));
+            }
+
             $customer   = Customer::find($order->customer_id);
             $shop       = Shop::find($order->shop_id);
             $manager    = User::find($order->created_by);
@@ -216,6 +233,7 @@ class SaleOrderController extends Controller{
             $orderID        = $request->get('order_id');
             $items          = $request->get('order_item_id');
             $returnsQty     = $request->get('return_qty');
+            $returnsPrice   = $request->get('return_price');
             $order          = SaleOrder::findOrFail($orderID);
             $loginShopID    = auth()->user()->shop_id ?? $order->shop_id; 
             $desc           = $request->get('description');
@@ -227,38 +245,84 @@ class SaleOrderController extends Controller{
                     'order_id'    => $orderID,
                     'description' => $desc,
                     'shop_id'     => $loginShopID,
-                    'customer_id' => $order->customer_id
+                    'customer_id' => $order->customer_id,
+                    'created_by'  => auth()->check() ? auth()->id() : ($order->created_by ?? null),
                 ]);
 
                 $hasReturns = false;
                 $index = 0;
+                $totalReturnPrice = 0.00;
+                $totalReturnOfferPrice = 0.00;
+                $totalReturnDiscount = 0.00;
+                $totalReturnCogs = 0.00;
+                $totalReturnItemCount = 0;
+
                 foreach($items as $item){
                     $returnQty = isset($returnsQty[$index]) ? (int)$returnsQty[$index] : 0;
+                    $saleOrder = SaleOrderItem::with('product')->findOrFail($item);
+
+                    // Actual buy price per item that customer was billed
+                    $actualBuyPrice = (float) ($saleOrder->price > 0 ? $saleOrder->price : max(0, (float)$saleOrder->offer_price - (float)$saleOrder->discount));
+
+                    // Return unit price entered by user (defaults to actual buy price)
+                    $returnUnitPrice = (isset($returnsPrice[$index]) && is_numeric($returnsPrice[$index])) 
+                        ? round((float)$returnsPrice[$index], 2) 
+                        : $actualBuyPrice;
+
                     $index++;
+
                     if ($returnQty <= 0) {
                         continue;
                     }
 
-                    $saleOrder = SaleOrderItem::findOrFail($item);
-
-                    // Check already returned quantity for this order and product
-                    /*
-                    $alreadyReturned = (int)SaleReturnItem::whereHas('saleReturn', function($q) use ($orderID) {
-                        $q->where('order_id', $orderID);
-                    })->where('product_id', $saleOrder->product_id)->sum('qty');
-                    */
-                    $alreadyReturned = 0;
-
-                    $maxReturnable = $saleOrder->qty - $alreadyReturned;
-                    if ($returnQty > $maxReturnable && $maxReturnable > 0) {
-                        throw new \Exception("Return quantity ({$returnQty}) exceeds remaining returnable quantity ({$maxReturnable}) for item.");
+                    if ($returnUnitPrice < 0) {
+                        $pName = optional($saleOrder->product)->name ?: "Item #{$saleOrder->product_id}";
+                        throw new \Exception("Return price cannot be negative for {$pName}.");
                     }
 
+                    // Check already returned quantity for this order and product/item
+                    $alreadyReturned = (int) SaleReturnItem::whereHas('saleReturn', function($q) use ($orderID) {
+                        $q->where('order_id', $orderID);
+                    })->where(function($q) use ($saleOrder) {
+                        $q->where('sale_order_item_id', $saleOrder->id)
+                          ->orWhere(function($sub) use ($saleOrder) {
+                              $sub->whereNull('sale_order_item_id')->where('product_id', $saleOrder->product_id);
+                          });
+                    })->sum('qty');
+
+                    $maxReturnable = $saleOrder->qty - $alreadyReturned;
+                    if ($returnQty > $maxReturnable && $maxReturnable >= 0) {
+                        $pName = optional($saleOrder->product)->name ?: "Item #{$saleOrder->product_id}";
+                        throw new \Exception("Return quantity ({$returnQty}) exceeds remaining returnable quantity ({$maxReturnable}) for {$pName}.");
+                    }
+
+                    $unitOfferPrice = (float) $saleOrder->offer_price;
+                    $unitDiscount = (float) $saleOrder->discount;
+                    $unitCostPrice = (float) ($saleOrder->cost_price ?? 0);
+
+                    // Financial calculation: returnQty * user-specified returnUnitPrice
+                    $itemTotalPrice = round($returnUnitPrice * $returnQty, 2);
+                    $itemTotalOfferPrice = round($actualBuyPrice * $returnQty, 2);
+                    $itemTotalDiscount = round($unitDiscount * $returnQty, 2);
+                    $itemTotalCogs = round($unitCostPrice * $returnQty, 2);
+
+                    $totalReturnPrice += $itemTotalPrice;
+                    $totalReturnOfferPrice += $itemTotalOfferPrice;
+                    $totalReturnDiscount += $itemTotalDiscount;
+                    $totalReturnCogs += $itemTotalCogs;
+                    $totalReturnItemCount += $returnQty;
+
                     SaleReturnItem::create([
-                        'sale_return_id' => $saleReturn->id,
-                        'product_id'     => $saleOrder->product_id,
-                        'qty'            => $returnQty,
-                        'shop_id'        => $loginShopID
+                        'sale_return_id'     => $saleReturn->id,
+                        'product_id'         => $saleOrder->product_id,
+                        'sale_order_item_id' => $saleOrder->id,
+                        'shop_id'            => $loginShopID,
+                        'qty'                => $returnQty,
+                        'price'              => $returnUnitPrice,
+                        'offer_price'        => $actualBuyPrice,
+                        'discount'           => $unitDiscount,
+                        'cost_price'         => $unitCostPrice,
+                        'created_by'         => auth()->check() ? auth()->id() : null,
                     ]);
 
                     // Restock at the login shop physically receiving the item
@@ -278,8 +342,35 @@ class SaleOrderController extends Controller{
                     throw new \Exception("No valid return quantities entered.");
                 }
 
+                $saleReturn->total_amount = $totalReturnPrice;
+                $saleReturn->total_price = $totalReturnPrice;
+                $saleReturn->total_offer_price = $totalReturnOfferPrice;
+                $saleReturn->total_discount = $totalReturnDiscount;
+                $saleReturn->item_count = $totalReturnItemCount;
+                $saleReturn->save();
+
+                // Record Double-Entry Ledger Transaction & Update Customer Balance
+                $ledgerService = app(LedgerService::class);
+                $ledgerService->recordSaleReturnLedger($saleReturn, [
+                    'order'        => $order,
+                    'total_amount' => $totalReturnPrice,
+                    'cogs_amount'  => $totalReturnCogs,
+                    'shop_id'      => $loginShopID,
+                ]);
+
                 DB::commit();
-                return response()->json(['status' => true, 'message' => 'Sale return processed successfully', 'url' => route('sale.order.detail',$orderID) ],200);
+
+                session()->flash('success', 'Sale return processed successfully!');
+
+                if ($request->ajax()) {
+                    return response()->json([
+                        'status' => true, 
+                        'message' => 'Sale return processed successfully', 
+                        'url' => route('sale.sale_return.list') 
+                    ], 200);
+                }
+
+                return redirect()->route('sale.sale_return.list')->with('success', 'Sale return processed successfully!');
 
             } catch (\Exception $e) {
                 DB::rollBack();

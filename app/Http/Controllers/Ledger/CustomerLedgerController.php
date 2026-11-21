@@ -7,6 +7,7 @@ use App\Models\Account;
 use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\SaleOrder;
+use App\Models\SaleReturn;
 use App\Services\LedgerService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -75,9 +76,10 @@ class CustomerLedgerController extends Controller
             ->sum('paid_amount');
 
         $totalVouchers = (float) Payment::where('party_type', Payment::PARTY_CUSTOMER)->sum('amount');
+        $totalReturns = (float) SaleReturn::whereNotNull('customer_id')->where('customer_id', '>', 0)->sum('total_amount');
 
         $totalPaid = round($totalPosPaid + $totalVouchers, 2);
-        $totalReceivable = round($totalBilled - $totalPaid, 2);
+        $totalReceivable = round($totalBilled - $totalPaid - $totalReturns, 2);
 
         $customerCount = Customer::count();
 

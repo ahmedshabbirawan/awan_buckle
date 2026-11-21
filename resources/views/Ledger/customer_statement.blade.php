@@ -285,6 +285,10 @@ Customer Statement - {{ $customer->name }}
                                             <a href="javascript:void(0);" onclick="viewTransactionDetails({{ $row['reference_id'] }});" class="no-print" title="View Credit Transaction Details" style="margin-left: 4px;">
                                                 <i class="fa fa-eye blue"></i>
                                             </a>
+                                        @elseif($row['reference_type'] === 'SaleReturn' && $row['reference_id'])
+                                            <a href="{{ route('sale.sale_return.detail', $row['reference_id']) }}" target="_blank" class="no-print" title="View Sale Return Details" style="margin-left: 4px;">
+                                                <i class="fa fa-undo orange"></i>
+                                            </a>
                                         @endif
                                     </td>
                                     <td>
@@ -311,6 +315,8 @@ Customer Statement - {{ $customer->name }}
                                             <span class="badge badge-warning"><i class="fa fa-pie-chart"></i> Split</span>
                                         @elseif(str_contains(strtolower($row['payment_method']), 'cash'))
                                             <span class="badge badge-success"><i class="fa fa-money"></i> Cash</span>
+                                        @elseif(str_contains(strtolower($row['payment_method']), 'return'))
+                                            <span class="badge badge-warning"><i class="fa fa-undo"></i> Return</span>
                                         @else
                                             <span class="badge badge-grey">{{ $row['payment_method'] }}</span>
                                         @endif

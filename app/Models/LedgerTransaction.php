@@ -10,6 +10,7 @@ class LedgerTransaction extends Model
     use HasFactory;
 
     const REF_SALE = 'Sale';
+    const REF_SALE_RETURN = 'SaleReturn';
     const REF_PURCHASE = 'Purchase';
     const REF_PAYMENT = 'Payment';
     const REF_RECEIPT = 'Receipt';
@@ -80,6 +81,14 @@ class LedgerTransaction extends Model
     public function supplier()
     {
         return $this->belongsTo(Supplier::class, 'reference_id');
+    }
+
+    /**
+     * Associated SaleReturn (when reference_type is SaleReturn)
+     */
+    public function saleReturn()
+    {
+        return $this->belongsTo(SaleReturn::class, 'reference_id');
     }
 
     /**
