@@ -131,7 +131,13 @@ Sale
                     name: 'id',
                     title: 'ID.',
                     width:'5%'
-                },{
+                },
+                {
+                    data: 'title',
+                    name: 'title',
+                    title: 'Order Ref'
+                },
+                {
                     data: 'customer_name',
                     name: 'customer_name',
                     title: 'Customer'
@@ -139,16 +145,22 @@ Sale
                 {
                     data: 'item_count',
                     name: 'item_count',
-                    title: 'Items',
+                    title: 'Items'
+                },
+                {
+                    data: 'total_amount',
+                    name: 'total_amount',
+                    title: 'Return Amount'
                 },
                 {
                     data: 'description',
                     name: 'description',
                     title: 'Description'
-                },{
+                },
+                {
                     data: 'order_time',
                     name: 'order_time',
-                    title: 'Date N Time',
+                    title: 'Date N Time'
                 },
                 {
                     data: 'action',
