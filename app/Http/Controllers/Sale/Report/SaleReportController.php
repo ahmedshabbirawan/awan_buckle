@@ -62,8 +62,8 @@ class SaleReportController extends Controller{
             });
 
             $returnCount = (int)$returnsQuery->sum('qty');
-            $returnAmount = (float)$returnsQuery->join('products', 'products.id', '=', 'sale_return_items.product_id')
-                ->selectRaw('SUM(sale_return_items.qty * products.price) as total')
+            $returnAmount = (float)$returnsQuery->leftJoin('products', 'products.id', '=', 'sale_return_items.product_id')
+                ->selectRaw('SUM(sale_return_items.qty * CASE WHEN sale_return_items.price IS NOT NULL AND sale_return_items.price > 0 THEN sale_return_items.price WHEN sale_return_items.offer_price IS NOT NULL AND sale_return_items.offer_price > 0 THEN sale_return_items.offer_price ELSE COALESCE(products.price, 0) END) as total')
                 ->value('total') ?: 0;
 
             $netSales = max(0, $totalPriceSum - $returnAmount);

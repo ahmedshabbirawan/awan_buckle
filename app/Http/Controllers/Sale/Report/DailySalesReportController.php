@@ -110,7 +110,7 @@ class DailySalesReportController extends Controller
         $returns = $returnsQuery->selectRaw('
             DATE(sale_return_items.created_at) as r_date,
             SUM(sale_return_items.qty) as return_items,
-            SUM(sale_return_items.qty * COALESCE(products.price, 0)) as return_amount
+            SUM(sale_return_items.qty * CASE WHEN sale_return_items.price IS NOT NULL AND sale_return_items.price > 0 THEN sale_return_items.price WHEN sale_return_items.offer_price IS NOT NULL AND sale_return_items.offer_price > 0 THEN sale_return_items.offer_price ELSE COALESCE(products.price, 0) END) as return_amount
         ')
         ->groupBy('r_date')
         ->get()

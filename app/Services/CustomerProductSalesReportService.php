@@ -77,12 +77,24 @@ class CustomerProductSalesReportService
                 ->sum('amount');
 
             // C. Prior Sale Returns
-            $priorReturns = (float) (SaleReturn::where('sale_return.customer_id', $customer->id)
-                ->whereDate('sale_return.created_at', '<', $startSql)
-                ->join('sale_return_items', 'sale_return.id', '=', 'sale_return_items.sale_return_id')
-                ->join('products', 'sale_return_items.product_id', '=', 'products.id')
-                ->selectRaw('COALESCE(SUM(sale_return_items.qty * products.price), 0) as total')
-                ->value('total') ?? 0);
+            $priorReturnsList = SaleReturn::with(['items.product'])
+                ->where('customer_id', $customer->id)
+                ->whereDate('created_at', '<', $startSql)
+                ->get();
+
+            $priorReturns = 0.00;
+            foreach ($priorReturnsList as $pRet) {
+                if ($pRet->total_amount !== null && (float) $pRet->total_amount > 0) {
+                    $priorReturns += (float) $pRet->total_amount;
+                } elseif ($pRet->total_price !== null && (float) $pRet->total_price > 0) {
+                    $priorReturns += (float) $pRet->total_price;
+                } else {
+                    foreach ($pRet->items as $pItem) {
+                        $rate = (float) ($pItem->price > 0 ? $pItem->price : ($pItem->offer_price > 0 ? $pItem->offer_price : (optional($pItem->product)->price ?? 0)));
+                        $priorReturns += round($pItem->qty * $rate, 2);
+                    }
+                }
+            }
 
             // D. Prior Manual Ledger Adjustments
             $priorAdjustments = (float) (LedgerEntry::where('account_id', $account->id)
@@ -91,7 +103,9 @@ class CustomerProductSalesReportService
                       ->whereNotIn('reference_type', [
                           LedgerTransaction::REF_SALE,
                           LedgerTransaction::REF_RECEIPT,
-                          LedgerTransaction::REF_PAYMENT
+                          LedgerTransaction::REF_PAYMENT,
+                          LedgerTransaction::REF_SALE_RETURN,
+                          'SaleReturn',
                       ]);
                 })
                 ->selectRaw('COALESCE(SUM(debit), 0) - COALESCE(SUM(credit), 0) as net_adj')
@@ -144,7 +158,9 @@ class CustomerProductSalesReportService
                 $q->whereNotIn('reference_type', [
                     LedgerTransaction::REF_SALE,
                     LedgerTransaction::REF_RECEIPT,
-                    LedgerTransaction::REF_PAYMENT
+                    LedgerTransaction::REF_PAYMENT,
+                    LedgerTransaction::REF_SALE_RETURN,
+                    'SaleReturn',
                 ]);
                 if ($startSql) {
                     $q->whereDate('transaction_date', '>=', $startSql);
@@ -325,32 +341,70 @@ class CustomerProductSalesReportService
             $retDateFmt = Carbon::parse($retDateStr)->format('d/m/Y');
             $retItems = SaleReturnItem::with('product')->where('sale_return_id', $ret->id)->get();
 
-            foreach ($retItems as $ritem) {
-                $pName = optional($ritem->product)->name ?: ('Product #' . $ritem->product_id);
-                $pPrice = (float) (optional($ritem->product)->price ?? 0);
-                $retVal = round($ritem->qty * $pPrice, 2);
+            if ($retItems->isNotEmpty()) {
+                foreach ($retItems as $ritem) {
+                    $pName = optional($ritem->product)->name ?: ('Product #' . $ritem->product_id);
 
+                    // Determine actual return unit rate
+                    $retRate = 0.00;
+                    if ($ritem->price !== null && (float) $ritem->price > 0) {
+                        $retRate = (float) $ritem->price;
+                    } elseif ($ritem->qty > 0 && (float) $ret->total_amount > 0 && count($retItems) === 1) {
+                        $retRate = round((float) $ret->total_amount / $ritem->qty, 2);
+                    } elseif ($ritem->offer_price !== null && (float) $ritem->offer_price > 0) {
+                        $retRate = (float) $ritem->offer_price;
+                    } else {
+                        $retRate = (float) (optional($ritem->product)->price ?? 0);
+                    }
+
+                    $retVal = round($ritem->qty * $retRate, 2);
+
+                    $rawRows[] = [
+                        'sort_date'             => $retDateStr,
+                        'sort_order'            => 4,
+                        'order_id_num'          => $ret->order_id ?: 0,
+                        'row_id'                => 'return_' . $ritem->id,
+                        'date'                  => $retDateFmt,
+                        'particulars'           => "Sale Return: {$pName}" . ($ret->description ? " ({$ret->description})" : ""),
+                        'order_id'              => $ret->order_id ? ('Order #' . $ret->order_id) : ('SR-' . $ret->id),
+                        'vehicle_no'            => '-',
+                        'bilty_no'              => '-',
+                        'qty'                   => (float) $ritem->qty,
+                        'rate'                  => $retRate,
+                        'total_sale'            => 0.00,
+                        'commission_percentage' => 0.00,
+                        'commission_amount'     => 0.00,
+                        'discount_rate'         => 0.00,
+                        'discount_amount'       => 0.00,
+                        'debit'                 => 0.00,
+                        'credit'                => $retVal,
+                        'row_type'              => 'sale_return',
+                        'raw_obj'               => $ritem,
+                    ];
+                }
+            } else {
+                $retAmt = (float) ($ret->total_amount > 0 ? $ret->total_amount : ($ret->total_price > 0 ? $ret->total_price : 0));
                 $rawRows[] = [
                     'sort_date'             => $retDateStr,
                     'sort_order'            => 4,
                     'order_id_num'          => $ret->order_id ?: 0,
-                    'row_id'                => 'return_' . $ritem->id,
+                    'row_id'                => 'return_' . $ret->id,
                     'date'                  => $retDateFmt,
-                    'particulars'           => "Sale Return: {$pName}" . ($ret->description ? " ({$ret->description})" : ""),
+                    'particulars'           => "Sale Return #{$ret->id}" . ($ret->description ? " ({$ret->description})" : ""),
                     'order_id'              => $ret->order_id ? ('Order #' . $ret->order_id) : ('SR-' . $ret->id),
                     'vehicle_no'            => '-',
                     'bilty_no'              => '-',
-                    'qty'                   => (float) $ritem->qty,
-                    'rate'                  => $pPrice,
+                    'qty'                   => (float) ($ret->item_count ?? 1),
+                    'rate'                  => $retAmt,
                     'total_sale'            => 0.00,
                     'commission_percentage' => 0.00,
                     'commission_amount'     => 0.00,
                     'discount_rate'         => 0.00,
                     'discount_amount'       => 0.00,
                     'debit'                 => 0.00,
-                    'credit'                => $retVal,
+                    'credit'                => $retAmt,
                     'row_type'              => 'sale_return',
-                    'raw_obj'               => $ritem,
+                    'raw_obj'               => $ret,
                 ];
             }
         }

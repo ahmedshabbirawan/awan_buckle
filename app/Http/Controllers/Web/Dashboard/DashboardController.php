@@ -155,8 +155,8 @@ class DashboardController extends Controller
 
         // Calculate return amount from SaleReturnItem
         $saleReturnAmount = (float)SaleReturnItem::whereIn('sale_return_id', $saleReturnIds)
-            ->join('products', 'products.id', '=', 'sale_return_items.product_id')
-            ->selectRaw('SUM(sale_return_items.qty * products.price) as total')
+            ->leftJoin('products', 'products.id', '=', 'sale_return_items.product_id')
+            ->selectRaw('SUM(sale_return_items.qty * CASE WHEN sale_return_items.price IS NOT NULL AND sale_return_items.price > 0 THEN sale_return_items.price WHEN sale_return_items.offer_price IS NOT NULL AND sale_return_items.offer_price > 0 THEN sale_return_items.offer_price ELSE COALESCE(products.price, 0) END) as total')
             ->value('total') ?: 0;
 
         $netSaleAmount = max(0, $grossSaleAmount - $saleReturnAmount);
@@ -168,8 +168,8 @@ class DashboardController extends Controller
             ->value('total_cogs') ?: 0;
 
         $returnedCogs = (float)SaleReturnItem::whereIn('sale_return_id', $saleReturnIds)
-            ->join('products', 'products.id', '=', 'sale_return_items.product_id')
-            ->selectRaw('SUM(sale_return_items.qty * COALESCE(products.cost_price, 0)) as ret_cogs')
+            ->leftJoin('products', 'products.id', '=', 'sale_return_items.product_id')
+            ->selectRaw('SUM(sale_return_items.qty * CASE WHEN sale_return_items.cost_price IS NOT NULL AND sale_return_items.cost_price > 0 THEN sale_return_items.cost_price ELSE COALESCE(products.cost_price, 0) END) as ret_cogs')
             ->value('ret_cogs') ?: 0;
 
         $netCogs = max(0, $grossCogs - $returnedCogs);

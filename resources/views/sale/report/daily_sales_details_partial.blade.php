@@ -253,7 +253,7 @@
                             @php $totalReturnSum = 0; $totalReturnQty = 0; @endphp
                             @foreach($returns as $idx => $ret)
                             @php
-                                $unitPrice = $ret->product ? (float)$ret->product->price : 0;
+                                $unitPrice = (float)($ret->price > 0 ? $ret->price : ($ret->offer_price > 0 ? $ret->offer_price : ($ret->product ? $ret->product->price : 0)));
                                 $rowTotal = $ret->qty * $unitPrice;
                                 $totalReturnSum += $rowTotal;
                                 $totalReturnQty += $ret->qty;
