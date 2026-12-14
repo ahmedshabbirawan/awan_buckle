@@ -25,6 +25,7 @@ use Exception;
 
 use Illuminate\Support\Facades\Validator;
 use App\Services\LedgerService;
+use Carbon\Carbon;
 
 class SaleCartController extends Controller{
     
@@ -57,12 +58,14 @@ class SaleCartController extends Controller{
                 $totalCommission = 0;
                 $subTotal = 0;
                 $billAmount = 0;
+                $totalQty = 0;
 
                 foreach($items as $res ){
                     $subTotal       += $res->offer_price * $res->qty;
                     $totalDiscount  += $res->discount * $res->qty;
                     $lineComm = $res->is_commission_applied ? round(($res->offer_price * ($res->commission_percentage ?? 0) / 100) * $res->qty, 2) : 0.00;
                     $totalCommission += $lineComm;
+                    $totalQty       += (int) $res->qty;
                 }
                 $billAmount = round($subTotal - $totalDiscount - $totalCommission, 2); 
                 return Datatables::of($items)
@@ -94,6 +97,8 @@ class SaleCartController extends Controller{
                     return round($totalDiscount, 2);
                 })->with('totalCommission', function() use ($totalCommission) {
                     return round($totalCommission, 2);
+                })->with('totalQty', function() use ($totalQty) {
+                    return $totalQty;
                 })
                 ->make(true);
             }
@@ -112,12 +117,14 @@ class SaleCartController extends Controller{
         $totalCommission = 0;
         $subTotal = 0;
         $billAmount = 0;
+        $totalQty = 0;
 
         foreach($items as $res ){
             $subTotal        += $res->offer_price * $res->qty;
             $totalDiscount   += $res->discount * $res->qty;
             $lineComm        = $res->is_commission_applied ? round(($res->offer_price * ($res->commission_percentage ?? 0) / 100) * $res->qty, 2) : 0.00;
             $totalCommission += $lineComm;
+            $totalQty        += (int) $res->qty;
         }
         $billAmount = round($subTotal - $totalDiscount - $totalCommission, 2);
 
@@ -127,6 +134,7 @@ class SaleCartController extends Controller{
             'subTotal'        => $subTotal,
             'totalDiscount'   => $totalDiscount,
             'totalCommission' => $totalCommission,
+            'totalQty'        => $totalQty,
             'recordsTotal'    => count($items)
         ]);
     }
@@ -522,6 +530,7 @@ class SaleCartController extends Controller{
     public function finalPlaceOrder(Request $request){
         $validator = Validator::make($request->all(), [
             'sale_key'       => 'required',
+            'order_date'     => 'nullable|date',
             'vehicle_no'     => 'nullable|string|max:191',
             'vehicle_number' => 'nullable|string|max:191',
             'bilty_no'       => 'nullable|string|max:191',
@@ -563,7 +572,20 @@ class SaleCartController extends Controller{
             $vehicleNo = $request->input('vehicle_no', $request->input('vehicle_number', optional($firstCartItem)->vehicle_no));
             $biltyNo   = $request->input('bilty_no', $request->input('bilty_number', optional($firstCartItem)->bilty_no));
 
-            $saleOrder = SaleOrder::create([
+            $orderDateInput = $request->input('order_date');
+            $now = Carbon::now();
+            if (!empty($orderDateInput)) {
+                $parsedDate = Carbon::parse($orderDateInput);
+                $timeStr = $now->format('H:i:s');
+                if ($timeStr === '00:00:00') {
+                    $timeStr = '00:00:01';
+                }
+                $orderTimestamp = Carbon::parse($parsedDate->toDateString() . ' ' . $timeStr);
+            } else {
+                $orderTimestamp = $now;
+            }
+
+            $saleOrder = new SaleOrder([
                 'sale_key' => $saleKey,
                 'item_count' => count($cartItems), 
                 'customer_id' => $customerID ? (int)$customerID : null,
@@ -574,6 +596,9 @@ class SaleCartController extends Controller{
                 'vehicle_no' => $vehicleNo,
                 'bilty_no' => $biltyNo,
             ]);
+            $saleOrder->created_at = $orderTimestamp;
+            $saleOrder->updated_at = $orderTimestamp;
+            $saleOrder->save();
 
             $totalOfferPrice = 0;
             $totalPrice = 0;
@@ -623,7 +648,10 @@ class SaleCartController extends Controller{
                 $totalCommission += $lineCommission;
                 $totalCogs += ($costPrice * $tItem->qty);
 
-                SaleOrderItem::create($itemData);
+                $saleOrderItem = new SaleOrderItem($itemData);
+                $saleOrderItem->created_at = $orderTimestamp;
+                $saleOrderItem->updated_at = $orderTimestamp;
+                $saleOrderItem->save();
 
                 ProductAvailable::manageStockByShopAndProductId(
                     $tItem->qty,
@@ -677,6 +705,7 @@ class SaleCartController extends Controller{
                 'payment_method' => $paymentMethod,
                 'cogs_amount' => $totalCogs,
                 'shop_id' => $shopID,
+                'transaction_date' => $orderTimestamp->toDateString(),
             ]);
 
             DB::commit();

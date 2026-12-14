@@ -91,11 +91,18 @@ Issuance Items
             <div class="widget-body">
                 <div class="widget-main">
                 <div class="row">
-                    <div class="col-xs-12 col-sm-12">
-                    <label for="customer_name"> Search Product </label>
+                    <div class="col-xs-12 col-sm-7">
+                    <label for="product_select2"> Search Product </label>
                     <div class="input-group">
                         <span class="input-group-addon"><i class="fa fa-search bigger-110"></i></span>
                         <select class="form-control" name="product_select2" id="product_select2" ></select>
+                    </div>
+                    </div>
+                    <div class="col-xs-12 col-sm-5">
+                    <label for="order_date" style="font-weight: 600;"><i class="fa fa-calendar text-primary"></i> Order Date</label>
+                    <div class="input-group">
+                        <span class="input-group-addon"><i class="fa fa-calendar bigger-110"></i></span>
+                        <input type="date" class="form-control" name="order_date" id="order_date" value="{{ date('Y-m-d') }}" data-default-date="{{ date('Y-m-d') }}">
                     </div>
                     </div>
                 </div>   
@@ -149,6 +156,7 @@ Issuance Items
         <div class="card-footer">
             <table class="table">
                 <tr><td class="total-label" >Total Item</td><td id="total_item" class="total-label" > -- </td></tr>
+                <tr><td class="total-label" >Total Quantity</td><td id="total_qty" class="total-label" > -- </td></tr>
                 <tr><td class="total-label" >Sub Total</td><td id="sub_total" class="total-label" > -- </td></tr>
                 <tr><td class="total-label" >Total Discount</td> <td class="total-label"> <input type="text" id="total_discount" name="total_discount" class="form-control" readonly > </td></tr>
                 <tr><td class="total-label" style="color: #2e8965;" >Total Commission</td> <td class="total-label"> <input type="text" id="total_commission" name="total_commission" class="form-control" readonly style="font-weight: bold; color: #2e8965; background-color: #f6fbf8;" > </td></tr>
@@ -345,13 +353,22 @@ Issuance Items
                     </div>
                 </div>
 
-                <!-- Transport & Delivery Info Panel (Vehicle No & Bilty No) -->
+                <!-- Order Date & Transport Details Panel -->
                 <div class="well well-sm" style="margin-top: 15px; margin-bottom: 0; background-color: #fcfcfc; border-left: 4px solid #438EB9;">
                     <label style="font-weight: bold; font-size: 13px; margin-bottom: 8px; display: block;">
-                        <i class="fa fa-truck text-primary"></i> Transport / Logistics Details (Optional):
+                        <i class="fa fa-truck text-primary"></i> Order Date &amp; Transport Details:
                     </label>
                     <div class="row">
-                        <div class="col-xs-6">
+                        <div class="col-xs-4">
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label style="font-size: 12px; font-weight: 600;">Order Date:</label>
+                                <div class="input-group">
+                                    <span class="input-group-addon"><i class="fa fa-calendar"></i></span>
+                                    <input type="date" class="form-control" id="modal_order_date" value="{{ date('Y-m-d') }}">
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-xs-4">
                             <div class="form-group" style="margin-bottom: 0;">
                                 <label style="font-size: 12px; font-weight: 600;">Vehicle Number:</label>
                                 <div class="input-group">
@@ -360,7 +377,7 @@ Issuance Items
                                 </div>
                             </div>
                         </div>
-                        <div class="col-xs-6">
+                        <div class="col-xs-4">
                             <div class="form-group" style="margin-bottom: 0;">
                                 <label style="font-size: 12px; font-weight: 600;">Bilty Number:</label>
                                 <div class="input-group">
@@ -499,6 +516,7 @@ Issuance Items
             success: function(res) {
                 var data = res; // ['responseJSON'];
                 $('#total_item').html(data.recordsTotal);
+                $('#total_qty').html(data.totalQty || 0);
                 $('#sub_total').html(parseFloat(data.subTotal || 0).toFixed(2));
                 $('#total_discount').val(parseFloat(data.totalDiscount || 0).toFixed(2));
                 $('#total_commission').val(parseFloat(data.totalCommission || 0).toFixed(2));
@@ -709,7 +727,8 @@ Issuance Items
         $('#checkout_split_paid').val('');
         $('#checkout_split_due').val(bill.toFixed(2));
 
-        // Sync shipping / transport values
+        // Sync order date & shipping / transport values
+        $('#modal_order_date').val($('#order_date').val() || $('#order_date').data('default-date') || '');
         $('#modal_vehicle_no').val($('#vehicle_no').val() || '');
         $('#modal_bilty_no').val($('#bilty_no').val() || '');
 
@@ -825,7 +844,10 @@ Issuance Items
         }
         fetchCustomerBalance(null, null);
 
-        // Reset transport & shipping fields
+        // Reset order date & transport/shipping fields
+        var nowDate = new Date();
+        var todayStr = nowDate.getFullYear() + '-' + String(nowDate.getMonth() + 1).padStart(2, '0') + '-' + String(nowDate.getDate()).padStart(2, '0');
+        $('#order_date, #modal_order_date').val(todayStr);
         $('#vehicle_no, #bilty_no, #modal_vehicle_no, #modal_bilty_no').val('');
 
         // Reset product selector
@@ -836,6 +858,7 @@ Issuance Items
         // Reset financial numbers
         billAmount = 0;
         $('#total_item').html('0');
+        $('#total_qty').html('0');
         $('#sub_total').html('0.00');
         $('#total_discount').val('0.00');
         $('#total_commission').val('0.00');
@@ -915,6 +938,9 @@ Issuance Items
         formData.append('due_amount', dueAmount);
         formData.append('cash_received', cashReceived);
         formData.append('cash_returned', cashReturned);
+
+        var orderDate = $('#modal_order_date').val() || $('#order_date').val() || '';
+        formData.append('order_date', orderDate);
 
         var vehicleNo = $('#modal_vehicle_no').val() || $('#vehicle_no').val() || '';
         var biltyNo = $('#modal_bilty_no').val() || $('#bilty_no').val() || '';
@@ -1047,6 +1073,7 @@ Issuance Items
                     var data = res['responseJSON'];
                     if (data) {
                         $('#total_item').html(data.recordsTotal || 0);
+                        $('#total_qty').html(data.totalQty || 0);
                         $('#sub_total').html(parseFloat(data.subTotal || 0).toFixed(2));
                         $('#total_discount').val(parseFloat(data.totalDiscount || 0).toFixed(2));
                         $('#total_commission').val(parseFloat(data.totalCommission || 0).toFixed(2));
@@ -1211,7 +1238,13 @@ function formatRepoSelection (repo) {
     });
 
 
-    // Two-way sync between page and modal transport fields
+    // Two-way sync between page and modal order date & transport fields
+    $('#modal_order_date').on('input change', function() {
+        $('#order_date').val($(this).val());
+    });
+    $('#order_date').on('input change', function() {
+        $('#modal_order_date').val($(this).val());
+    });
     $('#modal_vehicle_no').on('input change', function() {
         $('#vehicle_no').val($(this).val());
     });

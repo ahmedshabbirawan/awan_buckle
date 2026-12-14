@@ -309,8 +309,10 @@ class LedgerService
             ];
         }
 
+        $txDate = $params['transaction_date'] ?? ($sale->created_at ? Carbon::parse($sale->created_at)->toDateString() : now()->toDateString());
+
         $txData = [
-            'transaction_date' => now()->toDateString(),
+            'transaction_date' => $txDate,
             'reference_type' => LedgerTransaction::REF_SALE,
             'reference_id' => $sale->id,
             'description' => "POS Sale #{$sale->id} - Key: {$sale->sale_key} (Method: {$paymentMethod})",
